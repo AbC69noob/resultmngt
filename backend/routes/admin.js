@@ -1,0 +1,354 @@
+import express from 'express';
+import bcrypt from 'bcryptjs';
+import db from '../database/db.js';
+import { authenticate, authorize } from '../middleware/auth.js';
+
+const router = express.Router();
+
+// All routes require admin authentication
+router.use(authenticate);
+router.use(authorize('admin'));
+
+// Get all users
+router.get('/users', async (req, res) => {
+  try {
+    const users = await db.all(`
+      SELECT u.id, u.username, u.email, u.role, u.created_at,
+             t.name as teacher_name, t.employee_id,
+             s.name as student_name, s.roll_no, s.class, s.section
+      FROM users u
+      LEFT JOIN teachers t ON u.id = t.user_id
+      LEFT JOIN students s ON u.id = s.user_id
+      ORDER BY u.created_at DESC
+    `);
+    res.json(users);
+  } catch (error) {
+    console.error('Get users error:', error);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// Create user (teacher or student)
+router.post('/users', async (req, res) => {
+  try {
+    const { username, email, password, role, name, employeeId, rollNo, class: className, section } = req.body;
+    
+    if (!username || !email || !role || !name) {
+      return res.status(400).json({ error: 'Missing required fields' });
+    }
+    
+    if (role === 'teacher' && !employeeId) {
+      return res.status(400).json({ error: 'Employee ID required for teachers' });
+    }
+    
+    if (role === 'student' && (!rollNo || !className || !section)) {
+      return res.status(400).json({ error: 'Roll number, class, and section required for students' });
+    }
+    
+    const passwordHash = await bcrypt.hash(password, 10);
+      
+    // Create user
+    const result = await db.run(
+      'INSERT INTO users (username, email, password_hash, role) VALUES (?, ?, ?, ?)',
+      [username, email, passwordHash, role]
+    );
+    
+    const userId = result.lastID;
+    
+    // Create role-specific record
+    if (role === 'teacher') {
+      await db.run(
+        'INSERT INTO teachers (user_id, name, employee_id) VALUES (?, ?, ?)',
+        [userId, name, employeeId]
+      );
+    } else if (role === 'student') {
+      await db.run(
+        'INSERT INTO students (user_id, name, roll_no, class, section) VALUES (?, ?, ?, ?, ?)',
+        [userId, name, rollNo, className, section]
+      );
+    }
+    
+    await db.run(
+      'INSERT INTO audit_logs (action, user_id, details) VALUES (?, ?, ?)',
+      ['create_user', req.user.id, `Created ${role} user: ${username}`]
+    );
+    
+    res.status(201).json({ message: 'User created successfully', userId: result.lastID });
+  } catch (error) {
+    console.error('Create user error:', error);
+    if (error.message.includes('UNIQUE constraint')) {
+      return res.status(400).json({ error: 'Username, email, employee ID, or roll number already exists' });
+    }
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// Update user
+router.put('/users/:id', async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { username, email, name, employeeId, rollNo, class: className, section, resetPassword } = req.body;
+    
+    // Update basic user info
+    await db.run('UPDATE users SET username = ?, email = ? WHERE id = ?', [username, email, id]);
+    
+    // Handle password reset if requested
+    let generatedPassword = null;
+    if (resetPassword) {
+      generatedPassword = generateRandomPassword();
+      const passwordHash = await bcrypt.hash(generatedPassword, 10);
+      await db.run(
+        'UPDATE users SET password_hash = ?, requires_password_change = 1 WHERE id = ?',
+        [passwordHash, id]
+      );
+    }
+    
+    const user = await db.get('SELECT role FROM users WHERE id = ?', [id]);
+    
+    // Update role-specific info
+    if (user.role === 'teacher') {
+      await db.run('UPDATE teachers SET name = ?, employee_id = ? WHERE user_id = ?', [name, employeeId, id]);
+    } else if (user.role === 'student') {
+      await db.run('UPDATE students SET name = ?, roll_no = ?, class = ?, section = ? WHERE user_id = ?', 
+        [name, rollNo, className, section, id]);
+    }
+    
+    await db.run(
+      'INSERT INTO audit_logs (action, user_id, details) VALUES (?, ?, ?)',
+      ['update_user', req.user.id, `Updated user: ${id}${resetPassword ? ' (password reset)' : ''}`]
+    );
+    
+    const response = { message: 'User updated successfully' };
+    if (generatedPassword) {
+      response.generatedPassword = generatedPassword;
+      response.message += ' The user must change their password on next login.';
+    }
+    
+    res.json(response);
+  } catch (error) {
+    console.error('Update user error:', error);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// Delete user
+router.delete('/users/:id', async (req, res) => {
+  try {
+    const { id } = req.params;
+    
+    await db.run('DELETE FROM users WHERE id = ?', [id]);
+    
+    await db.run(
+      'INSERT INTO audit_logs (action, user_id, details) VALUES (?, ?, ?)',
+      ['delete_user', req.user.id, `Deleted user: ${id}`]
+    );
+    
+    res.json({ message: 'User deleted successfully' });
+  } catch (error) {
+    console.error('Delete user error:', error);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// Subjects management
+router.get('/subjects', async (req, res) => {
+  try {
+    const subjects = await db.all('SELECT * FROM subjects ORDER BY name');
+    res.json(subjects);
+  } catch (error) {
+    console.error('Get subjects error:', error);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+router.post('/subjects', async (req, res) => {
+  try {
+    const { code, name, maxMarks } = req.body;
+    
+    if (!code || !name) {
+      return res.status(400).json({ error: 'Code and name required' });
+    }
+    
+    const result = await db.run(
+      'INSERT INTO subjects (code, name, max_marks) VALUES (?, ?, ?)',
+      [code, name, maxMarks || 100]
+    );
+    
+    await db.run(
+      'INSERT INTO audit_logs (action, user_id, details) VALUES (?, ?, ?)',
+      ['create_subject', req.user.id, `Created subject: ${name}`]
+    );
+    
+    res.status(201).json({ message: 'Subject created successfully', id: result.lastID });
+  } catch (error) {
+    console.error('Create subject error:', error);
+    if (error.message.includes('UNIQUE constraint')) {
+      return res.status(400).json({ error: 'Subject code already exists' });
+    }
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+router.put('/subjects/:id', async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { code, name, maxMarks } = req.body;
+    
+    await db.run('UPDATE subjects SET code = ?, name = ?, max_marks = ? WHERE id = ?', 
+      [code, name, maxMarks || 100, id]);
+    
+    await db.run(
+      'INSERT INTO audit_logs (action, user_id, details) VALUES (?, ?, ?)',
+      ['update_subject', req.user.id, `Updated subject: ${id}`]
+    );
+    
+    res.json({ message: 'Subject updated successfully' });
+  } catch (error) {
+    console.error('Update subject error:', error);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+router.delete('/subjects/:id', async (req, res) => {
+  try {
+    const { id } = req.params;
+    await db.run('DELETE FROM subjects WHERE id = ?', [id]);
+    
+    await db.run(
+      'INSERT INTO audit_logs (action, user_id, details) VALUES (?, ?, ?)',
+      ['delete_subject', req.user.id, `Deleted subject: ${id}`]
+    );
+    
+    res.json({ message: 'Subject deleted successfully' });
+  } catch (error) {
+    console.error('Delete subject error:', error);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// Assign subjects to teachers
+router.post('/teachers/:teacherId/subjects', async (req, res) => {
+  try {
+    const { teacherId } = req.params;
+    const { subjectIds } = req.body;
+
+    if (!Array.isArray(subjectIds)) {
+      return res.status(400).json({ error: 'subjectIds must be an array' });
+    }
+
+    // Remove duplicates and falsy values
+    const uniqueSubjectIds = [...new Set(subjectIds.filter(Boolean))];
+
+    // Remove existing assignments
+    await db.run('DELETE FROM teacher_subjects WHERE teacher_id = ?', [teacherId]);
+    
+    // Add new assignments
+    for (const subjectId of uniqueSubjectIds) {
+      await db.run('INSERT INTO teacher_subjects (teacher_id, subject_id) VALUES (?, ?)', 
+        [teacherId, subjectId]);
+    }
+    
+    await db.run(
+      'INSERT INTO audit_logs (action, user_id, details) VALUES (?, ?, ?)',
+      ['assign_subjects', req.user.id, `Assigned subjects to teacher: ${teacherId} (${uniqueSubjectIds.length} subjects)`]
+    );
+    
+    res.json({ message: 'Subjects assigned successfully', count: uniqueSubjectIds.length });
+  } catch (error) {
+    console.error('Assign subjects error:', error);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// Terms management
+router.get('/terms', async (req, res) => {
+  try {
+    const terms = await db.all('SELECT * FROM terms ORDER BY start_date DESC');
+    res.json(terms);
+  } catch (error) {
+    console.error('Get terms error:', error);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+router.post('/terms', async (req, res) => {
+  try {
+    const { name, startDate, endDate } = req.body;
+    
+    if (!name || !startDate || !endDate) {
+      return res.status(400).json({ error: 'Name, start date, and end date required' });
+    }
+    
+    const result = await db.run(
+      'INSERT INTO terms (name, start_date, end_date) VALUES (?, ?, ?)',
+      [name, startDate, endDate]
+    );
+    
+    await db.run(
+      'INSERT INTO audit_logs (action, user_id, details) VALUES (?, ?, ?)',
+      ['create_term', req.user.id, `Created term: ${name}`]
+    );
+    
+    res.status(201).json({ message: 'Term created successfully', id: result.lastID });
+  } catch (error) {
+    console.error('Create term error:', error);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+router.put('/terms/:id', async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { name, startDate, endDate } = req.body;
+    
+    await db.run('UPDATE terms SET name = ?, start_date = ?, end_date = ? WHERE id = ?', 
+      [name, startDate, endDate, id]);
+    
+    await db.run(
+      'INSERT INTO audit_logs (action, user_id, details) VALUES (?, ?, ?)',
+      ['update_term', req.user.id, `Updated term: ${id}`]
+    );
+    
+    res.json({ message: 'Term updated successfully' });
+  } catch (error) {
+    console.error('Update term error:', error);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+router.delete('/terms/:id', async (req, res) => {
+  try {
+    const { id } = req.params;
+    await db.run('DELETE FROM terms WHERE id = ?', [id]);
+    
+    await db.run(
+      'INSERT INTO audit_logs (action, user_id, details) VALUES (?, ?, ?)',
+      ['delete_term', req.user.id, `Deleted term: ${id}`]
+    );
+    
+    res.json({ message: 'Term deleted successfully' });
+  } catch (error) {
+    console.error('Delete term error:', error);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// Get audit logs
+router.get('/audit-logs', async (req, res) => {
+  try {
+    const logs = await db.all(`
+      SELECT al.*, u.username 
+      FROM audit_logs al
+      LEFT JOIN users u ON al.user_id = u.id
+      ORDER BY al.timestamp DESC
+      LIMIT 1000
+    `);
+    res.json(logs);
+  } catch (error) {
+    console.error('Get audit logs error:', error);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+export default router;
+
