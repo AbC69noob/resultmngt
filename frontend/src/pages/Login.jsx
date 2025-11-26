@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useAuth } from '../context/AuthContext'
 import { useNavigate } from 'react-router-dom'
 import ForgotPasswordModal from '../components/ForgotPasswordModal'
+import ForcePasswordChangeModal from '../components/ForcePasswordChangeModal'
 
 export default function Login() {
   const [username, setUsername] = useState('')
@@ -10,6 +11,8 @@ export default function Login() {
   const [showForgotPassword, setShowForgotPassword] = useState(false)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
+  const [showForcePasswordChange, setShowForcePasswordChange] = useState(false)
+  const [tempLoginData, setTempLoginData] = useState(null)
   const { login } = useAuth()
   const navigate = useNavigate()
 
@@ -22,11 +25,21 @@ export default function Login() {
     
     if (result.success) {
       navigate(`/${result.user.role}`)
+    } else if (result.requiresPasswordChange) {
+      setTempLoginData({ user: result.user, userId: result.userId })
+      setShowForcePasswordChange(true)
     } else {
       setError(result.error)
     }
     
     setLoading(false)
+  }
+
+  const handlePasswordChangeSuccess = () => {
+    setShowForcePasswordChange(false)
+    if (tempLoginData?.user) {
+      navigate(`/${tempLoginData.user.role}`)
+    }
   }
 
   return (
@@ -119,6 +132,11 @@ export default function Login() {
         </div>
       </div>
       <ForgotPasswordModal open={showForgotPassword} onClose={() => setShowForgotPassword(false)} />
+      <ForcePasswordChangeModal 
+        open={showForcePasswordChange} 
+        onClose={() => setShowForcePasswordChange(false)}
+        onSuccess={handlePasswordChangeSuccess}
+      />
     </div>
   )
 }

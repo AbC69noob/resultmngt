@@ -1,100 +1,142 @@
-import sqlite3 from 'sqlite3';
-import { promisify } from 'util';
+import mysql from 'mysql2/promise';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import fs from 'fs';
+import dotenv from 'dotenv';
 import { generateRandomPassword } from '../utils/passwordUtils.js';
+
+dotenv.config();
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const dbPath = path.join(__dirname, 'result_management.db');
+// Create connection pool
+let pool;
 
-// Initialize database
-const db = new sqlite3.Database(dbPath, (err) => {
-  if (err) {
-    console.error('Error opening database:', err.message);
-  } else {
-    console.log('Connected to SQLite database');
+const initializePool = async () => {
+  try {
+    // First, connect without database to ensure it exists
+    const connection = await mysql.createConnection({
+      host: process.env.DB_HOST || 'localhost',
+      user: process.env.DB_USER || 'root',
+      password: process.env.DB_PASSWORD,
+    });
+
+    const dbName = process.env.DB_NAME || 'result_management';
+    await connection.query(`CREATE DATABASE IF NOT EXISTS \`${dbName}\``);
+    await connection.end();
+
+    // Now create the pool with the database
+    pool = mysql.createPool({
+      host: process.env.DB_HOST || 'localhost',
+      user: process.env.DB_USER || 'root',
+      password: process.env.DB_PASSWORD,
+      database: dbName,
+      waitForConnections: true,
+      connectionLimit: 10,
+      queueLimit: 0,
+      multipleStatements: true
+    });
+
+    return pool;
+  } catch (error) {
+    console.error('Error creating database or pool:', error);
+    throw error;
   }
-});
-
-// Promisify database read methods
-db.get = promisify(db.get.bind(db));
-db.all = promisify(db.all.bind(db));
-db.exec = promisify(db.exec.bind(db));
-
-// Custom promise-based run that preserves lastID/changes
-const originalRun = db.run.bind(db);
-db.run = (sql, params = []) => {
-  return new Promise((resolve, reject) => {
-    const callback = function (err) {
-      if (err) {
-        reject(err);
-      } else {
-        resolve({ lastID: this.lastID, changes: this.changes });
-      }
-    };
-
-    if (Array.isArray(params)) {
-      originalRun.call(db, sql, params, callback);
-    } else {
-      // Params omitted; shift arguments
-      originalRun.call(db, sql, callback);
-    }
-  });
 };
 
-// Run database migrations
-const runMigrations = async () => {
-  try {
-    // Create migrations table if it doesn't exist
-    await db.exec(`
-      CREATE TABLE IF NOT EXISTS migrations (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        name TEXT UNIQUE NOT NULL,
-        applied_at DATETIME DEFAULT CURRENT_TIMESTAMP
-      )
-    `);
-
-    // Get list of applied migrations
-    const appliedMigrations = await db.all('SELECT name FROM migrations');
-    const appliedMigrationNames = new Set(appliedMigrations.map(m => m.name));
-
-    // Get all migration files
-    const migrationsDir = path.join(__dirname, 'migrations');
-    const migrationFiles = fs.readdirSync(migrationsDir)
-      .filter(file => file.endsWith('.sql'))
-      .sort();
-
-    // Apply pending migrations
-    for (const file of migrationFiles) {
-      if (!appliedMigrationNames.has(file)) {
-        console.log(`Applying migration: ${file}`);
-        const migration = fs.readFileSync(path.join(migrationsDir, file), 'utf8');
-        await db.exec(migration);
-        await db.run('INSERT INTO migrations (name) VALUES (?)', [file]);
-        console.log(`✓ Applied migration: ${file}`);
-      }
+// Wrapper object to maintain compatibility with SQLite interface
+const db = {
+  // Pool will be assigned after initialization
+  get pool() {
+    if (!pool) {
+      throw new Error('Database pool not initialized. Wait for dbReady.');
     }
-  } catch (error) {
-    console.error('Migration error:', error);
-    throw error;
+    return pool;
+  },
+
+  // Get single row
+  async get(sql, params = []) {
+    try {
+      const [rows] = await pool.execute(sql, params);
+      return rows[0];
+    } catch (error) {
+      console.error('Database Error (get):', error);
+      throw error;
+    }
+  },
+
+  // Get all rows
+  async all(sql, params = []) {
+    try {
+      const [rows] = await pool.execute(sql, params);
+      return rows;
+    } catch (error) {
+      console.error('Database Error (all):', error);
+      throw error;
+    }
+  },
+
+  // Execute query (insert/update/delete)
+  async run(sql, params = []) {
+    try {
+      const [result] = await pool.execute(sql, params);
+      return {
+        lastID: result.insertId,
+        changes: result.affectedRows
+      };
+    } catch (error) {
+      console.error('Database Error (run):', error);
+      throw error;
+    }
+  },
+
+  // Execute raw SQL (for migrations/schema)
+  async exec(sql) {
+    try {
+      await pool.query(sql);
+      return true;
+    } catch (error) {
+      console.error('Database Error (exec):', error);
+      throw error;
+    }
   }
 };
 
 // Initialize schema
 const initDatabase = async () => {
   try {
-    const schemaPath = path.join(__dirname, 'schema.sql');
+    await initializePool();
+
+    // Check connection
+    await pool.query('SELECT 1');
+    console.log('✓ Connected to MySQL database');
+
+    const schemaPath = path.join(__dirname, 'schema_mysql.sql');
     const schema = fs.readFileSync(schemaPath, 'utf8');
-    
+
     // Execute schema
-    await db.exec(schema);
-    
-    // Run migrations
-    await runMigrations();
-    
+    // Split schema by semicolon to execute statements individually
+    const statements = schema
+      .split(';')
+      .map(statement => statement.trim())
+      .filter(statement => statement.length > 0);
+
+    for (const statement of statements) {
+      try {
+        await pool.query(statement);
+      } catch (error) {
+        // Ignore "Duplicate key name" error (Error 1061)
+        // This happens when we try to create an index that already exists
+        if (error.errno === 1061) {
+          console.log('ℹ️ Index already exists, skipping...');
+        } else {
+          throw error;
+        }
+      }
+    }
+    console.log('✓ Schema applied successfully');
+
     // Create default admin user if not exists
     const adminExists = await db.get("SELECT id FROM users WHERE role = 'admin'");
     const bcryptModule = await import('bcryptjs');
@@ -111,15 +153,37 @@ const initDatabase = async () => {
       console.log('✓ Default admin user created: username=admin, password=admin123');
       console.log('⚠️ WARNING: Please change the default admin password immediately!');
     } else {
-      // Ensure existing admin has requires_password_change set
-      await db.run("UPDATE users SET requires_password_change = 1 WHERE role = 'admin' AND requires_password_change IS NULL");
       console.log('✓ Admin user already exists');
     }
-    
+
+    // Enforce strict faculty list: Remove any faculty NOT in the allowed list
+    const allowedFaculties = ['BE Computer', 'BE Civil', 'BCA', 'BBA'];
+    // MySQL doesn't support array parameters directly like SQLite for IN clause in the same way with '?'
+    // We need to construct the placeholder string manually
+    const placeholders = allowedFaculties.map(() => '?').join(',');
+
+    await db.run(
+      `DELETE FROM faculties WHERE name NOT IN (${placeholders})`,
+      allowedFaculties
+    );
+    console.log('✓ Removed extraneous faculties not in allowed list');
+
+    // Seed default faculties
+    const defaultFaculties = ['BE Computer', 'BE Civil', 'BCA', 'BBA'];
+    for (const facultyName of defaultFaculties) {
+      const facultyExists = await db.get('SELECT id FROM faculties WHERE name = ?', [facultyName]);
+      if (!facultyExists) {
+        await db.run('INSERT INTO faculties (name) VALUES (?)', [facultyName]);
+        console.log(`✓ Created default faculty: ${facultyName}`);
+      }
+    }
+
     console.log('✓ Database initialized successfully');
     return true;
   } catch (error) {
     console.error('✗ Error initializing database:', error);
+    // Don't throw here to prevent app crash on transient db issues, but log heavily
+    // In production you might want to throw.
     throw error;
   }
 };
@@ -128,4 +192,3 @@ const initDatabase = async () => {
 export const dbReady = initDatabase();
 
 export default db;
-

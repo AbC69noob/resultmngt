@@ -3,65 +3,187 @@ import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import db from '../database/db.js';
 import { authenticate } from '../middleware/auth.js';
+import { loginLimiter, refreshLimiter } from '../middleware/rateLimiter.js';
 
 const router = express.Router();
 
-// Login
-router.post('/login', async (req, res) => {
+// Login with rate limiting
+router.post('/login', loginLimiter, async (req, res) => {
   try {
     const { username, password } = req.body;
-    
+
     if (!username || !password) {
       return res.status(400).json({ error: 'Username and password required' });
     }
-    
+
     const user = await db.get(
       'SELECT * FROM users WHERE username = ? OR email = ?',
       [username, username]
     );
-    
+
     if (!user) {
-      console.log(`Login attempt failed: User not found - ${username}`);
+
       return res.status(401).json({ error: 'Invalid credentials' });
     }
-    
+
     const isValid = await bcrypt.compare(password, user.password_hash);
     if (!isValid) {
-      console.log(`Login attempt failed: Invalid password for user - ${username}`);
+
       return res.status(401).json({ error: 'Invalid credentials' });
     }
-    
-    const token = jwt.sign(
-      { id: user.id, username: user.username, role: user.role },
-      process.env.JWT_SECRET || 'your-secret-key-change-in-production',
-      { expiresIn: '7d' }
-    );
-    
-    // Get user details based on role
+
+    // Get user details based on role (we'll include role-specific ids in the token)
     let userDetails = { id: user.id, username: user.username, email: user.email, role: user.role };
-    
+    let rolePayload = {};
+
     if (user.role === 'teacher') {
       const teacher = await db.get('SELECT * FROM teachers WHERE user_id = ?', [user.id]);
       if (teacher) {
         userDetails = { ...userDetails, teacherId: teacher.id, name: teacher.name, employeeId: teacher.employee_id };
+        rolePayload.teacherId = teacher.id;
       }
     } else if (user.role === 'student') {
       const student = await db.get('SELECT * FROM students WHERE user_id = ?', [user.id]);
       if (student) {
-        userDetails = { ...userDetails, studentId: student.id, name: student.name, rollNo: student.roll_no, class: student.class, section: student.section };
+        userDetails = { ...userDetails, studentId: student.id, name: student.name, rollNo: student.roll_no, faculty: student.faculty, semester: student.semester };
+        rolePayload.studentId = student.id;
       }
     }
-    
+
+    const jwtSecret = process.env.JWT_SECRET;
+    if (!jwtSecret) {
+      throw new Error('JWT_SECRET environment variable is not set');
+    }
+
+    // Create access token and include role-specific id (teacherId/studentId) in payload so middleware can use it
+    const tokenPayload = { id: user.id, username: user.username, role: user.role, ...rolePayload };
+    const token = jwt.sign(tokenPayload, jwtSecret, { expiresIn: '7d' });
+
+    // Generate refresh token (30 days)
+    const refreshToken = jwt.sign(
+      { id: user.id, type: 'refresh' },
+      jwtSecret,
+      { expiresIn: '30d' }
+    );
+
     // Log login
     await db.run(
       'INSERT INTO audit_logs (action, user_id, details) VALUES (?, ?, ?)',
       ['login', user.id, `User ${user.username} logged in`]
     );
-    
-    res.json({ token, user: userDetails });
+
+    // Check if user requires password change
+    if (user.requires_password_change) {
+      return res.status(202).json({
+        message: 'Password change required',
+        userId: user.id,
+        token,
+        refreshToken,
+        user: userDetails,
+        requiresPasswordChange: true
+      });
+    }
+
+    res.json({
+      token,
+      refreshToken,
+      user: userDetails,
+      expiresIn: 604800 // 7 days in seconds
+    });
   } catch (error) {
     console.error('Login error:', error);
     res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// Change password when required (forced on first login)
+router.post('/change-password-required', authenticate, async (req, res) => {
+  try {
+    const { newPassword } = req.body;
+
+    if (!newPassword) {
+      return res.status(400).json({ error: 'New password required' });
+    }
+
+    const newHash = await bcrypt.hash(newPassword, 10);
+    await db.run(
+      'UPDATE users SET password_hash = ?, requires_password_change = 0 WHERE id = ?',
+      [newHash, req.user.id]
+    );
+
+    await db.run(
+      'INSERT INTO audit_logs (action, user_id, details) VALUES (?, ?, ?)',
+      ['forced_password_change', req.user.id, 'User changed required password on first login']
+    );
+
+    res.json({ message: 'Password changed successfully' });
+  } catch (error) {
+    console.error('Change password error:', error);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// Refresh token endpoint (for mobile and long-lived sessions)
+router.post('/refresh-token', refreshLimiter, async (req, res) => {
+  try {
+    const { refreshToken } = req.body;
+
+    if (!refreshToken) {
+      return res.status(400).json({
+        error: 'Refresh token required',
+        code: 'TOKEN_001'
+      });
+    }
+
+    const jwtSecret = process.env.JWT_SECRET;
+    if (!jwtSecret) {
+      throw new Error('JWT_SECRET environment variable is not set');
+    }
+
+    try {
+      const decoded = jwt.verify(refreshToken, jwtSecret);
+
+      // Verify user still exists
+      const user = await db.get('SELECT id, username, email, role FROM users WHERE id = ?', [decoded.id]);
+      if (!user) {
+        return res.status(401).json({
+          error: 'User not found',
+          code: 'AUTH_002'
+        });
+      }
+
+      // Generate new access token (7 days)
+      const newAccessToken = jwt.sign(
+        { id: user.id, username: user.username, role: user.role },
+        jwtSecret,
+        { expiresIn: '7d' }
+      );
+
+      // Generate new refresh token (30 days)
+      const newRefreshToken = jwt.sign(
+        { id: user.id, type: 'refresh' },
+        jwtSecret,
+        { expiresIn: '30d' }
+      );
+
+      res.json({
+        success: true,
+        token: newAccessToken,
+        refreshToken: newRefreshToken,
+        expiresIn: 604800 // 7 days in seconds
+      });
+    } catch (error) {
+      return res.status(401).json({
+        error: 'Invalid or expired refresh token',
+        code: 'TOKEN_002'
+      });
+    }
+  } catch (error) {
+    console.error('Refresh token error:', error);
+    res.status(500).json({
+      error: 'Server error',
+      code: 'SERVER_001'
+    });
   }
 });
 
@@ -69,16 +191,16 @@ router.post('/login', async (req, res) => {
 router.get('/me', authenticate, async (req, res) => {
   try {
     const user = await db.get('SELECT id, username, email, role FROM users WHERE id = ?', [req.user.id]);
-    
+
     if (!user) {
       return res.status(404).json({ error: 'User not found' });
     }
-    
-    let userDetails = { 
-      ...user, 
-      requiresPasswordChange: user.requires_password_change === 1 
+
+    let userDetails = {
+      ...user,
+      requiresPasswordChange: user.requires_password_change === 1
     };
-    
+
     if (user.role === 'teacher') {
       const teacher = await db.get('SELECT * FROM teachers WHERE user_id = ?', [user.id]);
       if (teacher) {
@@ -93,10 +215,10 @@ router.get('/me', authenticate, async (req, res) => {
     } else if (user.role === 'student') {
       const student = await db.get('SELECT * FROM students WHERE user_id = ?', [user.id]);
       if (student) {
-        userDetails = { ...userDetails, studentId: student.id, name: student.name, rollNo: student.roll_no, class: student.class, section: student.section };
+        userDetails = { ...userDetails, studentId: student.id, name: student.name, rollNo: student.roll_no, faculty: student.faculty, semester: student.semester };
       }
     }
-    
+
     res.json(userDetails);
   } catch (error) {
     console.error('Get user error:', error);
@@ -108,26 +230,26 @@ router.get('/me', authenticate, async (req, res) => {
 router.post('/change-password', authenticate, async (req, res) => {
   try {
     const { currentPassword, newPassword } = req.body;
-    
+
     if (!currentPassword || !newPassword) {
       return res.status(400).json({ error: 'Current and new password required' });
     }
-    
+
     const user = await db.get('SELECT password_hash FROM users WHERE id = ?', [req.user.id]);
-    
+
     const isValid = await bcrypt.compare(currentPassword, user.password_hash);
     if (!isValid) {
       return res.status(401).json({ error: 'Current password is incorrect' });
     }
-    
+
     const newHash = await bcrypt.hash(newPassword, 10);
     await db.run('UPDATE users SET password_hash = ? WHERE id = ?', [newHash, req.user.id]);
-    
+
     await db.run(
       'INSERT INTO audit_logs (action, user_id, details) VALUES (?, ?, ?)',
       ['change_password', req.user.id, 'Password changed']
     );
-    
+
     res.json({ message: 'Password changed successfully' });
   } catch (error) {
     console.error('Change password error:', error);

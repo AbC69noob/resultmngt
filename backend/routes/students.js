@@ -7,7 +7,7 @@ const router = express.Router();
 router.use(authenticate);
 router.use(authorize('student', 'admin'));
 
-// Get student's marks
+// Get student's marks with pagination
 router.get('/marks', async (req, res) => {
   try {
     let studentId = req.user.studentId;
@@ -21,7 +21,10 @@ router.get('/marks', async (req, res) => {
       return res.status(400).json({ error: 'Student ID required' });
     }
     
-    const { termId } = req.query;
+    const { termId, page = 1, limit = 20, search } = req.query;
+    const pageNum = parseInt(page) || 1;
+    const limitNum = Math.min(parseInt(limit) || 20, 100); // Max 100 per page
+    const offset = (pageNum - 1) * limitNum;
     
     let query = `
       SELECT m.*, 
@@ -42,30 +45,58 @@ router.get('/marks', async (req, res) => {
       params.push(termId);
     }
     
-    query += ' ORDER BY t.start_date DESC, sub.name';
+    // Add search filter for subject name or code
+    if (search) {
+      query += ' AND (sub.name LIKE ? OR sub.code LIKE ?)';
+      params.push(`%${search}%`, `%${search}%`);
+    }
+    
+    // Get total count for pagination
+    const countQuery = query.replace(
+      'SELECT m.*, sub.name as subject_name, sub.code as subject_code, sub.max_marks, t.name as term_name, t.start_date, t.end_date, te.name as teacher_name',
+      'SELECT COUNT(*) as total'
+    );
+    const countResult = await db.get(countQuery, params);
+    const total = countResult?.total || 0;
+    
+    query += ' ORDER BY t.start_date DESC, sub.name LIMIT ? OFFSET ?';
+    params.push(limitNum, offset);
     
     const marks = await db.all(query, params);
     
-    // Calculate totals and percentage
+    // Calculate totals and percentage if viewing single term
+    let summary = null;
     if (termId && marks.length > 0) {
       const totalObtained = marks.reduce((sum, m) => sum + (m.marks_obtained || 0), 0);
       const totalOutOf = marks.reduce((sum, m) => sum + (m.out_of || 0), 0);
       const percentage = totalOutOf > 0 ? (totalObtained / totalOutOf) * 100 : 0;
       
-      res.json({
-        marks,
-        summary: {
-          totalObtained,
-          totalOutOf,
-          percentage: percentage.toFixed(2)
-        }
-      });
-    } else {
-      res.json({ marks });
+      summary = {
+        totalObtained,
+        totalOutOf,
+        percentage: percentage.toFixed(2)
+      };
     }
+    
+    res.json({
+      success: true,
+      marks,
+      summary,
+      pagination: {
+        currentPage: pageNum,
+        itemsPerPage: limitNum,
+        totalItems: total,
+        totalPages: Math.ceil(total / limitNum),
+        hasNextPage: pageNum < Math.ceil(total / limitNum),
+        hasPrevPage: pageNum > 1
+      }
+    });
   } catch (error) {
     console.error('Get student marks error:', error);
-    res.status(500).json({ error: 'Server error' });
+    res.status(500).json({ 
+      error: 'Failed to fetch marks',
+      code: 'MARKS_001'
+    });
   }
 });
 

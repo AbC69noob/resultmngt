@@ -40,6 +40,14 @@ CREATE TABLE IF NOT EXISTS students (
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 );
 
+-- Faculty table
+CREATE TABLE IF NOT EXISTS faculties (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT UNIQUE NOT NULL,
+    description TEXT,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+
 -- Subjects table
 CREATE TABLE IF NOT EXISTS subjects (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -47,6 +55,17 @@ CREATE TABLE IF NOT EXISTS subjects (
     name TEXT NOT NULL,
     max_marks INTEGER DEFAULT 100,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+
+-- Faculty Subjects (many-to-many: subjects mapped to faculties and semesters)
+CREATE TABLE IF NOT EXISTS faculty_subjects (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    faculty_id INTEGER NOT NULL,
+    subject_id INTEGER NOT NULL,
+    semester INTEGER NOT NULL,
+    FOREIGN KEY (faculty_id) REFERENCES faculties(id) ON DELETE CASCADE,
+    FOREIGN KEY (subject_id) REFERENCES subjects(id) ON DELETE CASCADE,
+    UNIQUE(faculty_id, subject_id, semester)
 );
 
 -- Terms table

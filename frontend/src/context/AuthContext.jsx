@@ -40,12 +40,16 @@ export function AuthProvider({ children }) {
       
       // Handle password change required case (status 202)
       if (response.status === 202) {
-        const { userId, message } = response.data;
+        const { userId, token, user, requiresPasswordChange } = response.data;
+        // Store token temporarily for password change
+        localStorage.setItem('token', token);
+        api.defaults.headers.common['Authorization'] = `Bearer ${token}`;
         return { 
           success: false, 
           requiresPasswordChange: true,
           userId,
-          message
+          user,
+          message: response.data.message
         };
       }
       
@@ -64,6 +68,20 @@ export function AuthProvider({ children }) {
     }
   }
 
+  const changePasswordRequired = async (newPassword) => {
+    try {
+      await api.post('/auth/change-password-required', { newPassword })
+      // Fetch updated user info after password change
+      await fetchUser()
+      return { success: true, message: 'Password changed successfully' }
+    } catch (error) {
+      return { 
+        success: false, 
+        error: error.response?.data?.error || 'Failed to change password' 
+      }
+    }
+  }
+
   const logout = () => {
     localStorage.removeItem('token')
     delete api.defaults.headers.common['Authorization']
@@ -75,7 +93,8 @@ export function AuthProvider({ children }) {
     loading,
     login,
     logout,
-    fetchUser
+    fetchUser,
+    changePasswordRequired
   }
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
