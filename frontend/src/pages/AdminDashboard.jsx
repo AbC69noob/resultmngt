@@ -29,7 +29,7 @@ export default function AdminDashboard() {
   const [userForm, setUserForm] = useState({
     username: '', email: '', password: '', role: 'student',
     name: '', employeeId: '', rollNo: '', faculty: 'BE Computer', semester: '',
-    temporaryAddress: '', permanentAddress: '', qualifications: '', dob: ''
+    temporaryAddress: '', permanentAddress: '', qualifications: '', dob: '', status: 'active'
   })
   const [subjectForm, setSubjectForm] = useState({ code: '', name: '', maxMarks: 100 })
   const [termForm, setTermForm] = useState({ name: '', startDate: '', endDate: '' })
@@ -133,7 +133,7 @@ export default function AdminDashboard() {
       setUserForm({
         username: '', email: '', password: '', role: 'student',
         name: '', employeeId: '', rollNo: '', faculty: 'BE Computer', semester: '',
-        temporaryAddress: '', permanentAddress: '', qualifications: '', dob: ''
+        temporaryAddress: '', permanentAddress: '', qualifications: '', dob: '', status: 'active'
       })
       setShowUserForm(false)
       fetchData()
@@ -450,7 +450,7 @@ export default function AdminDashboard() {
                   setUserForm({
                     username: '', email: '', password: '', role: 'student',
                     name: '', employeeId: '', rollNo: '', faculty: 'BE Computer', semester: '',
-                    temporaryAddress: '', permanentAddress: '', qualifications: '', dob: ''
+                    temporaryAddress: '', permanentAddress: '', qualifications: '', dob: '', status: 'active'
                   })
                 }}
               >

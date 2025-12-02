@@ -74,7 +74,7 @@ router.post('/import/marks', authenticate, authorize('teacher', 'admin'), upload
 
         if (existing) {
           await db.run(
-            `UPDATE marks SET marks_obtained = ?, out_of = ?, remark = ?, 
+            `UPDATE marks SET obtained_marks = ?, full_marks = ?, remark = ?, 
              uploaded_at = CURRENT_TIMESTAMP, uploaded_by = ? 
              WHERE id = ?`,
             [marksObtained, outOf, remark, req.user.id, existing.id]
@@ -82,7 +82,7 @@ router.post('/import/marks', authenticate, authorize('teacher', 'admin'), upload
           results.push({ rollNo, status: 'updated', id: existing.id });
         } else {
           const result = await db.run(
-            `INSERT INTO marks (student_id, subject_id, teacher_id, term_id, marks_obtained, out_of, remark, uploaded_by)
+            `INSERT INTO marks (student_id, subject_id, teacher_id, term_id, obtained_marks, full_marks, remark, uploaded_by)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
             [student.id, subjectId, teacherId, termId, marksObtained, outOf, remark, req.user.id]
           );
@@ -131,7 +131,7 @@ router.get('/export/marks', authenticate, authorize('teacher', 'admin'), async (
 
     const marks = await db.all(`
       SELECT s.roll_no, s.name as student_name,
-             m.marks_obtained, m.out_of, m.remark,
+             m.obtained_marks, m.full_marks, m.remark,
              sub.name as subject_name, sub.code as subject_code,
              t.name as term_name
       FROM marks m
@@ -148,9 +148,9 @@ router.get('/export/marks', authenticate, authorize('teacher', 'admin'), async (
       'Subject Code': m.subject_code,
       'Subject Name': m.subject_name,
       'Term': m.term_name,
-      'Marks Obtained': m.marks_obtained,
-      'Out Of': m.out_of,
-      'Percentage': m.out_of > 0 ? ((m.marks_obtained / m.out_of) * 100).toFixed(2) : '0.00',
+      'Marks Obtained': m.obtained_marks,
+      'Out Of': m.full_marks,
+      'Percentage': m.full_marks > 0 ? ((m.obtained_marks / m.full_marks) * 100).toFixed(2) : '0.00',
       'Remark': m.remark || ''
     }));
 
@@ -181,12 +181,13 @@ router.get('/export/student-results', authenticate, authorize('student', 'admin'
     const { termId } = req.query;
 
     let query = `
-      SELECT s.roll_no, s.name as student_name, s.faculty, s.semester,
-             m.marks_obtained, m.out_of, m.remark,
+      SELECT s.roll_no, s.name as student_name, p.name as program_name, s.semester,
+             m.obtained_marks, m.full_marks, m.remark,
              sub.name as subject_name, sub.code as subject_code,
              t.name as term_name, t.start_date, t.end_date
       FROM marks m
       INNER JOIN students s ON m.student_id = s.id
+      LEFT JOIN programs p ON s.program_id = p.id
       INNER JOIN subjects sub ON m.subject_id = sub.id
       INNER JOIN terms t ON m.term_id = t.id
       WHERE m.student_id = ?
@@ -210,27 +211,27 @@ router.get('/export/student-results', authenticate, authorize('student', 'admin'
     const csvData = marks.map(m => ({
       'Roll No': m.roll_no,
       'Student Name': m.student_name,
-      'Faculty': m.faculty,
+      'Program': m.program_name,
       'Semester': m.semester,
       'Term': m.term_name,
       'Subject Code': m.subject_code,
       'Subject Name': m.subject_name,
-      'Marks Obtained': m.marks_obtained,
-      'Out Of': m.out_of,
-      'Percentage': m.out_of > 0 ? ((m.marks_obtained / m.out_of) * 100).toFixed(2) : '0.00',
+      'Marks Obtained': m.obtained_marks,
+      'Out Of': m.full_marks,
+      'Percentage': m.full_marks > 0 ? ((m.obtained_marks / m.full_marks) * 100).toFixed(2) : '0.00',
       'Remark': m.remark || ''
     }));
 
     // Add summary row if single term
     if (termId && marks.length > 0) {
-      const totalObtained = marks.reduce((sum, m) => sum + (m.marks_obtained || 0), 0);
-      const totalOutOf = marks.reduce((sum, m) => sum + (m.out_of || 0), 0);
+      const totalObtained = marks.reduce((sum, m) => sum + (m.obtained_marks || 0), 0);
+      const totalOutOf = marks.reduce((sum, m) => sum + (m.full_marks || 0), 0);
       const percentage = totalOutOf > 0 ? (totalObtained / totalOutOf) * 100 : 0;
 
       csvData.push({
         'Roll No': '',
         'Student Name': 'TOTAL',
-        'Faculty': '',
+        'Program': '',
         'Semester': '',
         'Term': marks[0].term_name,
         'Subject Code': '',

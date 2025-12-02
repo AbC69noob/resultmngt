@@ -156,25 +156,33 @@ const initDatabase = async () => {
       console.log('✓ Admin user already exists');
     }
 
-    // Enforce strict faculty list: Remove any faculty NOT in the allowed list
-    const allowedFaculties = ['BE Computer', 'BE Civil', 'BCA', 'BBA'];
-    // MySQL doesn't support array parameters directly like SQLite for IN clause in the same way with '?'
-    // We need to construct the placeholder string manually
-    const placeholders = allowedFaculties.map(() => '?').join(',');
-
-    await db.run(
-      `DELETE FROM faculties WHERE name NOT IN (${placeholders})`,
-      allowedFaculties
-    );
-    console.log('✓ Removed extraneous faculties not in allowed list');
-
-    // Seed default faculties
-    const defaultFaculties = ['BE Computer', 'BE Civil', 'BCA', 'BBA'];
-    for (const facultyName of defaultFaculties) {
+    // Seed new faculties (Science and Technology, Management)
+    const newFaculties = ['Science and Technology', 'Management'];
+    for (const facultyName of newFaculties) {
       const facultyExists = await db.get('SELECT id FROM faculties WHERE name = ?', [facultyName]);
       if (!facultyExists) {
         await db.run('INSERT INTO faculties (name) VALUES (?)', [facultyName]);
         console.log(`✓ Created default faculty: ${facultyName}`);
+      }
+    }
+
+    // Seed programs
+    const programs = [
+      { name: 'BE Computer', faculty: 'Science and Technology' },
+      { name: 'BE Civil', faculty: 'Science and Technology' },
+      { name: 'BCA', faculty: 'Science and Technology' },
+      { name: 'BBA', faculty: 'Management' }
+    ];
+
+    for (const prog of programs) {
+      const programExists = await db.get('SELECT id FROM programs WHERE name = ?', [prog.name]);
+      if (!programExists) {
+        // Get faculty id
+        const faculty = await db.get('SELECT id FROM faculties WHERE name = ?', [prog.faculty]);
+        if (faculty) {
+          await db.run('INSERT INTO programs (name, faculty_id) VALUES (?, ?)', [prog.name, faculty.id]);
+          console.log(`✓ Created default program: ${prog.name}`);
+        }
       }
     }
 

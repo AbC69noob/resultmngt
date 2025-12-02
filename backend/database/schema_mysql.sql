@@ -42,7 +42,7 @@ CREATE TABLE IF NOT EXISTS teacher_subjects (
     UNIQUE KEY unique_teacher_subject (teacher_id, subject_id)
 );
 
--- Faculty table
+-- Faculties table (Broad areas: Science, Management)
 CREATE TABLE IF NOT EXISTS faculties (
     id INT AUTO_INCREMENT PRIMARY KEY,
     name VARCHAR(255) UNIQUE NOT NULL,
@@ -50,15 +50,25 @@ CREATE TABLE IF NOT EXISTS faculties (
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
--- Faculty Subjects (many-to-many)
-CREATE TABLE IF NOT EXISTS faculty_subjects (
+-- Programs table (Specific courses: BE Computer, BCA, etc.)
+CREATE TABLE IF NOT EXISTS programs (
     id INT AUTO_INCREMENT PRIMARY KEY,
     faculty_id INT NOT NULL,
+    name VARCHAR(255) UNIQUE NOT NULL,
+    description TEXT,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (faculty_id) REFERENCES faculties(id) ON DELETE CASCADE
+);
+
+-- Faculty Subjects (many-to-many) - Now links to Programs
+CREATE TABLE IF NOT EXISTS faculty_subjects (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    program_id INT NOT NULL,
     subject_id INT NOT NULL,
     semester INT NOT NULL,
-    FOREIGN KEY (faculty_id) REFERENCES faculties(id) ON DELETE CASCADE,
+    FOREIGN KEY (program_id) REFERENCES programs(id) ON DELETE CASCADE,
     FOREIGN KEY (subject_id) REFERENCES subjects(id) ON DELETE CASCADE,
-    UNIQUE KEY unique_faculty_subject_semester (faculty_id, subject_id, semester)
+    UNIQUE KEY unique_program_subject_semester (program_id, subject_id, semester)
 );
 
 -- Students table

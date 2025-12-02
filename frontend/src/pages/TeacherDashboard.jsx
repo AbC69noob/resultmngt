@@ -13,7 +13,7 @@ export default function TeacherDashboard() {
   const [loading, setLoading] = useState(false)
   const [message, setMessage] = useState('')
   const [showUploadForm, setShowUploadForm] = useState(false)
-  const [uploadData, setUploadData] = useState({ studentId: '', marksObtained: '', outOf: '', remark: '' })
+  const [uploadData, setUploadData] = useState({ studentId: '', obtainedMarks: '', fullMarks: '', remark: '' })
 
   useEffect(() => {
     fetchSubjects()
@@ -56,7 +56,7 @@ export default function TeacherDashboard() {
 
   const fetchMarks = async () => {
     if (!selectedSubject || !selectedTerm) return
-    
+
     setLoading(true)
     try {
       const response = await api.get('/teachers/marks', {
@@ -81,11 +81,11 @@ export default function TeacherDashboard() {
         ...uploadData,
         subjectId: selectedSubject,
         termId: selectedTerm,
-        marksObtained: parseFloat(uploadData.marksObtained),
-        outOf: parseFloat(uploadData.outOf) || undefined
+        obtained_marks: parseFloat(uploadData.obtainedMarks),
+        full_marks: parseFloat(uploadData.fullMarks) || undefined
       })
       setMessage('Marks uploaded successfully!')
-      setUploadData({ studentId: '', marksObtained: '', outOf: '', remark: '' })
+      setUploadData({ studentId: '', obtainedMarks: '', fullMarks: '', remark: '' })
       setShowUploadForm(false)
       fetchMarks()
     } catch (error) {
@@ -132,7 +132,7 @@ export default function TeacherDashboard() {
         params: { subjectId: selectedSubject, termId: selectedTerm },
         responseType: 'blob'
       })
-      
+
       const url = window.URL.createObjectURL(new Blob([response.data]))
       const link = document.createElement('a')
       link.href = url
@@ -149,14 +149,14 @@ export default function TeacherDashboard() {
   return (
     <div>
       <h1>Teacher Dashboard</h1>
-      
+
       <div className="card">
         <h3>Select Subject and Term</h3>
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '15px', marginBottom: '15px' }}>
           <div className="form-group">
             <label>Subject</label>
-            <select 
-              value={selectedSubject} 
+            <select
+              value={selectedSubject}
               onChange={(e) => setSelectedSubject(e.target.value)}
             >
               <option value="">Select Subject</option>
@@ -167,8 +167,8 @@ export default function TeacherDashboard() {
           </div>
           <div className="form-group">
             <label>Term</label>
-            <select 
-              value={selectedTerm} 
+            <select
+              value={selectedTerm}
               onChange={(e) => setSelectedTerm(e.target.value)}
             >
               <option value="">Select Term</option>
@@ -178,20 +178,20 @@ export default function TeacherDashboard() {
             </select>
           </div>
         </div>
-        
+
         {selectedSubject && selectedTerm && (
           <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
-            <button 
-              className="btn btn-primary" 
+            <button
+              className="btn btn-primary"
               onClick={() => setShowUploadForm(!showUploadForm)}
             >
               {showUploadForm ? 'Cancel' : 'Upload Marks'}
             </button>
             <label className="btn btn-secondary" style={{ cursor: 'pointer' }}>
               Import CSV
-              <input 
-                type="file" 
-                accept=".csv" 
+              <input
+                type="file"
+                accept=".csv"
                 onChange={handleCSVImport}
                 style={{ display: 'none' }}
               />
@@ -215,9 +215,9 @@ export default function TeacherDashboard() {
           <form onSubmit={handleUpload}>
             <div className="form-group">
               <label>Student</label>
-              <select 
-                value={uploadData.studentId} 
-                onChange={(e) => setUploadData({...uploadData, studentId: e.target.value})}
+              <select
+                value={uploadData.studentId}
+                onChange={(e) => setUploadData({ ...uploadData, studentId: e.target.value })}
                 required
               >
                 <option value="">Select Student</option>
@@ -231,8 +231,8 @@ export default function TeacherDashboard() {
               <input
                 type="number"
                 step="0.01"
-                value={uploadData.marksObtained}
-                onChange={(e) => setUploadData({...uploadData, marksObtained: e.target.value})}
+                value={uploadData.obtainedMarks}
+                onChange={(e) => setUploadData({ ...uploadData, obtainedMarks: e.target.value })}
                 required
               />
             </div>
@@ -241,15 +241,15 @@ export default function TeacherDashboard() {
               <input
                 type="number"
                 step="0.01"
-                value={uploadData.outOf}
-                onChange={(e) => setUploadData({...uploadData, outOf: e.target.value})}
+                value={uploadData.fullMarks}
+                onChange={(e) => setUploadData({ ...uploadData, fullMarks: e.target.value })}
               />
             </div>
             <div className="form-group">
               <label>Remark (optional)</label>
               <textarea
                 value={uploadData.remark}
-                onChange={(e) => setUploadData({...uploadData, remark: e.target.value})}
+                onChange={(e) => setUploadData({ ...uploadData, remark: e.target.value })}
                 rows="3"
               />
             </div>
@@ -285,9 +285,9 @@ export default function TeacherDashboard() {
                     <tr key={m.id}>
                       <td>{m.roll_no}</td>
                       <td>{m.student_name}</td>
-                      <td>{m.marks_obtained}</td>
-                      <td>{m.out_of}</td>
-                      <td>{m.out_of > 0 ? ((m.marks_obtained / m.out_of) * 100).toFixed(2) : '0.00'}%</td>
+                      <td>{m.obtained_marks}</td>
+                      <td>{m.full_marks}</td>
+                      <td>{m.full_marks > 0 ? ((m.obtained_marks / m.full_marks) * 100).toFixed(2) : '0.00'}%</td>
                       <td>{m.remark || '-'}</td>
                     </tr>
                   ))}

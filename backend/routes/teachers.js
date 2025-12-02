@@ -66,9 +66,10 @@ router.get('/students', async (req, res) => {
     }
 
     const students = await db.all(`
-      SELECT s.*, u.email 
+      SELECT s.*, u.email, p.name as program_name
       FROM students s
       INNER JOIN users u ON s.user_id = u.id
+      LEFT JOIN programs p ON s.program_id = p.id
       ORDER BY s.roll_no
     `);
     res.json(students);
@@ -106,11 +107,12 @@ router.get('/marks', async (req, res) => {
 
     const marks = await db.all(`
       SELECT m.*, 
-             s.name as student_name, s.roll_no,
+             s.name as student_name, s.roll_no, p.name as program_name,
              sub.name as subject_name, sub.code as subject_code,
              t.name as term_name
       FROM marks m
       INNER JOIN students s ON m.student_id = s.id
+      LEFT JOIN programs p ON s.program_id = p.id
       INNER JOIN subjects sub ON m.subject_id = sub.id
       INNER JOIN terms t ON m.term_id = t.id
       WHERE m.subject_id = ? AND m.term_id = ? AND m.teacher_id = ?
@@ -138,8 +140,8 @@ router.get('/terms', async (req, res) => {
 // Teachers can fetch faculties
 router.get('/faculties', async (req, res) => {
   try {
-    const faculties = await db.all('SELECT * FROM faculties ORDER BY name');
-    res.json(faculties);
+    const programs = await db.all('SELECT * FROM programs ORDER BY name');
+    res.json(programs);
   } catch (error) {
     console.error('Get faculties error (teacher):', error);
     res.status(500).json({ error: 'Server error' });
@@ -240,7 +242,7 @@ router.post('/marks', async (req, res) => {
     if (existing) {
       // Update existing mark
       await db.run(
-        `UPDATE marks SET marks_obtained = ?, out_of = ?, remark = ?, 
+        `UPDATE marks SET obtained_marks = ?, full_marks = ?, remark = ?, 
          uploaded_at = CURRENT_TIMESTAMP, uploaded_by = ? 
          WHERE id = ?`,
         [marksObtained, marksOutOf, remark || null, req.user.id, existing.id]
@@ -255,7 +257,7 @@ router.post('/marks', async (req, res) => {
     } else {
       // Insert new mark
       const result = await db.run(
-        `INSERT INTO marks (student_id, subject_id, teacher_id, term_id, marks_obtained, out_of, remark, uploaded_by)
+        `INSERT INTO marks (student_id, subject_id, teacher_id, term_id, obtained_marks, full_marks, remark, uploaded_by)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
         [studentId, subjectId, teacherId, termId, marksObtained, marksOutOf, remark || null, req.user.id]
       );
@@ -315,7 +317,7 @@ router.post('/marks/bulk', async (req, res) => {
 
         if (existing) {
           await db.run(
-            `UPDATE marks SET marks_obtained = ?, out_of = ?, remark = ?, 
+            `UPDATE marks SET obtained_marks = ?, full_marks = ?, remark = ?, 
              uploaded_at = CURRENT_TIMESTAMP, uploaded_by = ? 
              WHERE id = ?`,
             [marksObtained, outOf || marksOutOf, remark || null, req.user.id, existing.id]
@@ -323,7 +325,7 @@ router.post('/marks/bulk', async (req, res) => {
           results.push({ studentId, status: 'updated', id: existing.id });
         } else {
           const result = await db.run(
-            `INSERT INTO marks (student_id, subject_id, teacher_id, term_id, marks_obtained, out_of, remark, uploaded_by)
+            `INSERT INTO marks (student_id, subject_id, teacher_id, term_id, obtained_marks, full_marks, remark, uploaded_by)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
             [studentId, subjectId, teacherId, termId, marksObtained, outOf || marksOutOf, remark || null, req.user.id]
           );

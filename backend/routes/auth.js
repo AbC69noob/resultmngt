@@ -43,9 +43,23 @@ router.post('/login', loginLimiter, async (req, res) => {
         rolePayload.teacherId = teacher.id;
       }
     } else if (user.role === 'student') {
-      const student = await db.get('SELECT * FROM students WHERE user_id = ?', [user.id]);
+      const student = await db.get(`
+        SELECT s.*, p.name as program_name 
+        FROM students s 
+        LEFT JOIN programs p ON s.program_id = p.id 
+        WHERE s.user_id = ?`,
+        [user.id]
+      );
       if (student) {
-        userDetails = { ...userDetails, studentId: student.id, name: student.name, rollNo: student.roll_no, faculty: student.faculty, semester: student.semester };
+        userDetails = {
+          ...userDetails,
+          studentId: student.id,
+          name: student.name,
+          rollNo: student.roll_no,
+          program: student.program_name, // Return program name
+          batch: student.batch,
+          semester: student.semester
+        };
         rolePayload.studentId = student.id;
       }
     }
@@ -213,9 +227,23 @@ router.get('/me', authenticate, async (req, res) => {
         userDetails = { ...userDetails, teacherId: teacher.id, name: teacher.name, employeeId: teacher.employee_id, subjects };
       }
     } else if (user.role === 'student') {
-      const student = await db.get('SELECT * FROM students WHERE user_id = ?', [user.id]);
+      const student = await db.get(`
+        SELECT s.*, p.name as program_name 
+        FROM students s 
+        LEFT JOIN programs p ON s.program_id = p.id 
+        WHERE s.user_id = ?`,
+        [user.id]
+      );
       if (student) {
-        userDetails = { ...userDetails, studentId: student.id, name: student.name, rollNo: student.roll_no, faculty: student.faculty, semester: student.semester };
+        userDetails = {
+          ...userDetails,
+          studentId: student.id,
+          name: student.name,
+          rollNo: student.roll_no,
+          program: student.program_name,
+          batch: student.batch,
+          semester: student.semester
+        };
       }
     }
 

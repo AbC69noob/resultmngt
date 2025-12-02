@@ -15,11 +15,12 @@ router.get('/users', async (req, res) => {
   try {
     const users = await db.all(`
       SELECT u.id, u.username, u.email, u.role, u.created_at,
-             t.id as teacher_id, t.name as teacher_name, t.employee_id, t.temporary_address, t.permanent_address, t.qualifications, t.dob,
-             s.id as student_id, s.name as student_name, s.roll_no, s.faculty, s.semester
+             t.id as teacher_id, t.name as teacher_name, t.employee_id, t.temporary_address, t.permanent_address, t.qualifications, t.dob, t.contact_no, t.status as teacher_status,
+             s.id as student_id, s.name as student_name, s.roll_no, s.program_id, p.name as program_name, s.batch, s.semester
       FROM users u
       LEFT JOIN teachers t ON u.id = t.user_id
       LEFT JOIN students s ON u.id = s.user_id
+      LEFT JOIN programs p ON s.program_id = p.id
       ORDER BY u.created_at DESC
     `);
     res.json(users);
@@ -32,7 +33,8 @@ router.get('/users', async (req, res) => {
 // Create user (teacher or student)
 router.post('/users', async (req, res) => {
   try {
-    const { username, email, password, role, name, employeeId, rollNo, faculty, semester, temporaryAddress, permanentAddress, qualifications, dob } = req.body;
+    console.log('Received user creation request:', req.body);
+    const { username, email, password, role, name, employeeId, rollNo, programId, batch, semester, temporaryAddress, permanentAddress, qualifications, dob, contactNo, status } = req.body;
 
     if (!username || !email || !role || !name) {
       return res.status(400).json({ error: 'Missing required fields' });
@@ -42,8 +44,8 @@ router.post('/users', async (req, res) => {
       return res.status(400).json({ error: 'Employee ID required for teachers' });
     }
 
-    if (role === 'student' && (!rollNo || !faculty || !semester)) {
-      return res.status(400).json({ error: 'Roll number, faculty, and semester required for students' });
+    if (role === 'student' && (!rollNo || !programId || !semester || !batch)) {
+      return res.status(400).json({ error: 'Roll number, program, batch, and semester required for students' });
     }
 
     const passwordHash = await bcrypt.hash(password, 10);
@@ -58,14 +60,15 @@ router.post('/users', async (req, res) => {
 
     // Create role-specific record
     if (role === 'teacher') {
+      console.log('Creating teacher with data:', { userId, name, employeeId, temporaryAddress, permanentAddress, qualifications, dob, contactNo, status });
       await db.run(
-        'INSERT INTO teachers (user_id, name, employee_id, temporary_address, permanent_address, qualifications, dob) VALUES (?, ?, ?, ?, ?, ?, ?)',
-        [userId, name, employeeId, temporaryAddress, permanentAddress, qualifications, dob]
+        'INSERT INTO teachers (user_id, name, employee_id, temporary_address, permanent_address, qualifications, dob, contact_no, status, email) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        [userId, name, employeeId, temporaryAddress, permanentAddress, qualifications, dob, contactNo, status || 'active', email]
       );
     } else if (role === 'student') {
       await db.run(
-        'INSERT INTO students (user_id, name, roll_no, faculty, semester) VALUES (?, ?, ?, ?, ?)',
-        [userId, name, rollNo, faculty, parseInt(semester)]
+        'INSERT INTO students (user_id, name, roll_no, program_id, batch, semester) VALUES (?, ?, ?, ?, ?, ?)',
+        [userId, name, rollNo, programId, batch, parseInt(semester)]
       );
     }
 
@@ -88,7 +91,7 @@ router.post('/users', async (req, res) => {
 router.put('/users/:id', async (req, res) => {
   try {
     const { id } = req.params;
-    const { username, email, name, employeeId, rollNo, faculty, semester, resetPassword, temporaryAddress, permanentAddress, qualifications, dob } = req.body;
+    const { username, email, name, employeeId, rollNo, programId, batch, semester, resetPassword, temporaryAddress, permanentAddress, qualifications, dob, contactNo, status } = req.body;
 
     // Update basic user info
     await db.run('UPDATE users SET username = ?, email = ? WHERE id = ?', [username, email, id]);
@@ -108,11 +111,11 @@ router.put('/users/:id', async (req, res) => {
 
     // Update role-specific info
     if (user.role === 'teacher') {
-      await db.run('UPDATE teachers SET name = ?, employee_id = ?, temporary_address = ?, permanent_address = ?, qualifications = ?, dob = ? WHERE user_id = ?',
-        [name, employeeId, temporaryAddress, permanentAddress, qualifications, dob, id]);
+      await db.run('UPDATE teachers SET name = ?, employee_id = ?, temporary_address = ?, permanent_address = ?, qualifications = ?, dob = ?, contact_no = ?, status = ?, email = ? WHERE user_id = ?',
+        [name, employeeId, temporaryAddress, permanentAddress, qualifications, dob, contactNo, status, email, id]);
     } else if (user.role === 'student') {
-      await db.run('UPDATE students SET name = ?, roll_no = ?, faculty = ?, semester = ? WHERE user_id = ?',
-        [name, rollNo, faculty, parseInt(semester), id]);
+      await db.run('UPDATE students SET name = ?, roll_no = ?, program_id = ?, batch = ?, semester = ? WHERE user_id = ?',
+        [name, rollNo, programId, batch, parseInt(semester), id]);
     }
 
     await db.run(
@@ -408,13 +411,24 @@ router.delete('/terms/:id', async (req, res) => {
 
 // ==== FACULTY MANAGEMENT ====
 
-// Get all faculties
+// Get all programs (formerly faculties in UI context)
 router.get('/faculties', async (req, res) => {
+  try {
+    const programs = await db.all('SELECT * FROM programs ORDER BY name');
+    res.json(programs);
+  } catch (error) {
+    console.error('Get programs error:', error);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// Get all broad faculties (Science, Management)
+router.get('/broad-faculties', async (req, res) => {
   try {
     const faculties = await db.all('SELECT * FROM faculties ORDER BY name');
     res.json(faculties);
   } catch (error) {
-    console.error('Get faculties error:', error);
+    console.error('Get broad faculties error:', error);
     res.status(500).json({ error: 'Server error' });
   }
 });
@@ -427,7 +441,7 @@ router.get('/faculties/:id/subjects', async (req, res) => {
       SELECT fs.id, fs.semester, s.id as subject_id, s.code, s.name, s.max_marks
       FROM faculty_subjects fs
       JOIN subjects s ON fs.subject_id = s.id
-      WHERE fs.faculty_id = ?
+      WHERE fs.program_id = ?
       ORDER BY fs.semester, s.name
     `, [id]);
     res.json(data);
@@ -446,10 +460,10 @@ router.post('/faculties/:id/subjects', async (req, res) => {
     if (!semesterSubjects || Object.keys(semesterSubjects).length === 0) {
       return res.status(400).json({ error: 'No semester subjects provided' });
     }
-    // Validate faculty exists
-    const facultyRow = await db.get('SELECT id FROM faculties WHERE id = ?', [id]);
-    if (!facultyRow) {
-      return res.status(404).json({ error: 'Faculty not found' });
+    // Validate program exists (formerly faculty in UI)
+    const programRow = await db.get('SELECT id FROM programs WHERE id = ?', [id]);
+    if (!programRow) {
+      return res.status(404).json({ error: 'Program not found' });
     }
 
     // Validate structure and subject IDs
@@ -476,8 +490,8 @@ router.post('/faculties/:id/subjects', async (req, res) => {
       return res.status(400).json({ error: 'Invalid semesterSubjects data', details: invalidEntries });
     }
 
-    // Delete existing mappings for this faculty
-    await db.run('DELETE FROM faculty_subjects WHERE faculty_id = ?', [id]);
+    // Delete existing mappings for this program
+    await db.run('DELETE FROM faculty_subjects WHERE program_id = ?', [id]);
 
     // Insert new mappings
     for (const [semester, subjectIds] of Object.entries(semesterSubjects)) {
@@ -485,7 +499,7 @@ router.post('/faculties/:id/subjects', async (req, res) => {
         for (const subjectId of subjectIds) {
           if (subjectId) {
             await db.run(
-              'INSERT INTO faculty_subjects (faculty_id, subject_id, semester) VALUES (?, ?, ?)',
+              'INSERT INTO faculty_subjects (program_id, subject_id, semester) VALUES (?, ?, ?)',
               [id, subjectId, parseInt(semester)]
             );
           }

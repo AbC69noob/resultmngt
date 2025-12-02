@@ -45,7 +45,7 @@ export default function StudentDashboard() {
 
   const fetchMarks = async () => {
     if (!selectedTerm) return
-    
+
     setLoading(true)
     try {
       const response = await api.get('/students/marks', {
@@ -66,7 +66,7 @@ export default function StudentDashboard() {
         params: { termId: selectedTerm },
         responseType: 'blob'
       })
-      
+
       const url = window.URL.createObjectURL(new Blob([response.data]))
       const link = document.createElement('a')
       link.href = url
@@ -95,10 +95,13 @@ export default function StudentDashboard() {
               <strong>Roll No:</strong> {profile.roll_no}
             </div>
             <div>
-              <strong>Class:</strong> {profile.class}
+              <strong>Program:</strong> {profile.program_name}
             </div>
             <div>
-              <strong>Section:</strong> {profile.section}
+              <strong>Batch:</strong> {profile.batch}
+            </div>
+            <div>
+              <strong>Semester:</strong> {profile.semester}
             </div>
             <div>
               <strong>Email:</strong> {profile.email}
@@ -111,8 +114,8 @@ export default function StudentDashboard() {
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '15px' }}>
           <div className="form-group" style={{ margin: 0, flex: '0 0 300px' }}>
             <label>Select Term</label>
-            <select 
-              value={selectedTerm} 
+            <select
+              value={selectedTerm}
               onChange={(e) => setSelectedTerm(e.target.value)}
             >
               <option value="">Select Term</option>
@@ -145,7 +148,7 @@ export default function StudentDashboard() {
                       <th>Subject Code</th>
                       <th>Subject Name</th>
                       <th>Marks Obtained</th>
-                      <th>Out Of</th>
+                      <th>Full Marks</th>
                       <th>Percentage</th>
                       <th>Teacher</th>
                       <th>Remark</th>
@@ -156,9 +159,9 @@ export default function StudentDashboard() {
                       <tr key={m.id}>
                         <td>{m.subject_code}</td>
                         <td>{m.subject_name}</td>
-                        <td>{m.marks_obtained}</td>
-                        <td>{m.out_of}</td>
-                        <td>{m.out_of > 0 ? ((m.marks_obtained / m.out_of) * 100).toFixed(2) : '0.00'}%</td>
+                        <td>{m.obtained_marks}</td>
+                        <td>{m.full_marks}</td>
+                        <td>{m.full_marks > 0 ? ((m.obtained_marks / m.full_marks) * 100).toFixed(2) : '0.00'}%</td>
                         <td>{m.teacher_name}</td>
                         <td>{m.remark || '-'}</td>
                       </tr>
@@ -166,12 +169,12 @@ export default function StudentDashboard() {
                   </tbody>
                 </table>
               </div>
-              
+
               {summary && (
-                <div style={{ 
-                  marginTop: '20px', 
-                  padding: '15px', 
-                  background: '#f8f9fa', 
+                <div style={{
+                  marginTop: '20px',
+                  padding: '15px',
+                  background: '#f8f9fa',
                   borderRadius: '4px',
                   display: 'grid',
                   gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))',
